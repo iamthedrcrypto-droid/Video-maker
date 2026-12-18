@@ -1,0 +1,249 @@
+name: Build Video Maker APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create project files
+        run: |
+          cat > settings.gradle <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'VideoMaker'
+          include ':app'
+          EOF_FILE
+          cat > build.gradle <<'EOF_FILE'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_FILE
+          cat > gradle.properties <<'EOF_FILE'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF_FILE
+          mkdir -p app
+          cat > app/build.gradle <<'EOF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.example.videomaker'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.videomaker'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:label="Video Maker" android:usesCleartextTraffic="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/videomaker
+          cat > app/src/main/java/com/example/videomaker/MainActivity.java <<'EOF_FILE'
+          package com.example.videomaker;
+
+          import android.app.Activity;
+          import android.content.ContentValues;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+          import java.io.OutputStream;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  WebView w = new WebView(this);
+                  setContentView(w);
+                  WebSettings s = w.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setAllowUniversalAccessFromFileURLs(true);
+                  w.setWebViewClient(new WebViewClient());
+                  w.addJavascriptInterface(new Object() {
+                      @JavascriptInterface
+                      public void save(String b64) {
+                          try {
+                              ContentValues v = new ContentValues();
+                              v.put(MediaStore.MediaColumns.DISPLAY_NAME, "video_" + System.currentTimeMillis() + ".webm");
+                              v.put(MediaStore.MediaColumns.MIME_TYPE, "video/webm");
+                              v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES);
+                              Uri u = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v);
+                              OutputStream o = getContentResolver().openOutputStream(u);
+                              o.write(Base64.decode(b64, Base64.DEFAULT));
+                              o.close();
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Saved in Movies", Toast.LENGTH_LONG).show());
+                          } catch (Exception e) {
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Save failed", Toast.LENGTH_LONG).show());
+                          }
+                      }
+                  }, "Android");
+                  w.loadUrl("file:///android_asset/index.html");
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/assets
+          cat > app/src/main/assets/index.html <<'EOF_FILE'
+          <!DOCTYPE html>
+          <html><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Video Maker</title>
+          <style>
+          body{margin:0;font-family:sans-serif;background:#f4f6fb;color:#222}
+          header{background:#5b4bdb;color:#fff;padding:18px;font-size:20px;font-weight:bold}
+          main{padding:16px;max-width:520px;margin:auto}
+          textarea,select,input{width:100%;box-sizing:border-box;padding:12px;margin:6px 0 14px;border:1px solid #ccd;border-radius:10px;font-size:16px}
+          button{width:100%;padding:14px;border:0;border-radius:12px;background:#5b4bdb;color:#fff;font-size:17px;margin-bottom:10px}
+          #save{background:#1f9d55;display:none}
+          #st{min-height:22px;color:#555}
+          canvas{display:none}
+          video{width:100%;border-radius:12px;display:none;background:#000}
+          </style></head><body>
+          <header>🎬 Video Maker</header>
+          <main>
+          <label>Your idea</label>
+          <textarea id="idea" rows="3" placeholder="e.g. Wheels on the Bus song for kids"></textarea>
+          <label>Style</label>
+          <select id="style"><option value="cartoon">Cartoon</option><option value="real">Realistic</option></select>
+          <label>Length: <span id="dv">20</span> seconds</label>
+          <input id="dur" type="range" min="15" max="30" value="20" oninput="dv.textContent=this.value">
+          <button id="go" onclick="go()">Create video</button>
+          <div id="st"></div>
+          <video id="vid" controls playsinline></video>
+          <button id="save">Save to phone</button>
+          <canvas id="cv" width="720" height="1280"></canvas>
+          </main>
+          <script>
+          const $=id=>document.getElementById(id);
+          const st=t=>$('st').textContent=t;
+          let blobOut=null;
+
+          async function getScenes(idea,n){
+            try{
+              const q='Return ONLY a JSON array of '+n+' short visual scene descriptions for a kids video about: '+idea;
+              const r=await fetch('https://text.pollinations.ai/'+encodeURIComponent(q),{signal:AbortSignal.timeout(20000)});
+              const a=JSON.parse((await r.text()).match(/\[[\s\S]*\]/)[0]);
+              if(a.length) return a.slice(0,n).map(String);
+            }catch(e){}
+            return Array.from({length:n},(_,i)=>idea+', scene '+(i+1));
+          }
+          function loadImg(u){
+            return new Promise(res=>{
+              const i=new Image();i.crossOrigin='anonymous';
+              const t=setTimeout(()=>res(null),30000);
+              i.onload=()=>{clearTimeout(t);res(i)};
+              i.onerror=()=>{clearTimeout(t);res(null)};
+              i.src=u;
+            });
+          }
+          function draw(x,img,txt,p){
+            if(img){
+              const s=1+0.08*p,w=720*s,h=1280*s;
+              x.drawImage(img,(720-w)/2,(1280-h)/2,w,h);
+            }else{
+              const g=x.createLinearGradient(0,0,0,1280);
+              g.addColorStop(0,'#6dd5fa');g.addColorStop(1,'#ffd1dc');
+              x.fillStyle=g;x.fillRect(0,0,720,1280);
+              x.font='300px serif';x.textAlign='center';
+              x.fillText('🎵',360,600+30*Math.sin(p*6.28));
+            }
+            x.fillStyle='rgba(0,0,0,.5)';x.fillRect(0,1100,720,140);
+            x.fillStyle='#fff';x.font='bold 32px sans-serif';x.textAlign='center';
+            x.fillText(txt.slice(0,38),360,1180);
+          }
+          function music(ac,dest,d){
+            const nt=[262,294,330,349,392,349,330,294];
+            for(let i=0;i<d*2;i++){
+              const o=ac.createOscillator(),g=ac.createGain();
+              o.frequency.value=nt[i%8];g.gain.value=0.12;
+              o.connect(g);g.connect(dest);
+              o.start(ac.currentTime+i*0.5);o.stop(ac.currentTime+i*0.5+0.42);
+            }
+          }
+          async function go(){
+            const idea=$('idea').value.trim();
+            if(!idea){st('Please type an idea first.');return}
+            $('go').disabled=true;$('vid').style.display='none';$('save').style.display='none';
+            const dur=+$('dur').value,n=5,per=dur/n*1000;
+            const style=$('style').value==='cartoon'?'colorful 3D cartoon, kids illustration':'realistic photo, cinematic';
+            try{
+              st('Writing scenes...');
+              const scenes=await getScenes(idea,n);
+              const imgs=[];
+              for(let i=0;i<n;i++){
+                st('Drawing scene '+(i+1)+' of '+n+'...');
+                imgs.push(await loadImg('https://image.pollinations.ai/prompt/'+encodeURIComponent(scenes[i]+', '+style)+'?width=720&height=1280&nologo=true&seed='+i));
+              }
+              st('Making video...');
+              const c=$('cv'),x=c.getContext('2d');
+              const ac=new AudioContext(),dest=ac.createMediaStreamDestination();
+              const stream=c.captureStream(30);
+              dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+              const rec=new MediaRecorder(stream,{mimeType:'video/webm'});
+              const ch=[];rec.ondataavailable=e=>ch.push(e.data);
+              const done=new Promise(r=>rec.onstop=r);
+              rec.start();music(ac,dest,dur);
+              const t0=performance.now();
+              await new Promise(res=>{(function f(){
+                const t=performance.now()-t0;
+                if(t>=dur*1000)return res();
+                const k=Math.min(n-1,Math.floor(t/per));
+                draw(x,imgs[k],scenes[k],(t%per)/per);
+                requestAnimationFrame(f);
+              })()});
+              rec.stop();await done;ac.close();
+              blobOut=new Blob(ch,{type:'video/webm'});
+              $('vid').src=URL.createObjectURL(blobOut);
+              $('vid').style.display='block';$('save').style.display='block';
+              st('Done!');
+            }catch(e){st('Error: '+e.message)}
+            $('go').disabled=false;
+          }
+          $('save').onclick=()=>{
+            if(!window.Android||!blobOut)return;
+            const r=new FileReader();
+            r.onload=()=>Android.save(r.result.split(',')[1]);
+            r.readAsDataURL(blobOut);
+          };
+          </script></body></html>
+          EOF_FILE
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoMaker-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
